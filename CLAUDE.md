@@ -81,7 +81,6 @@ Ecos Digitales/
 │   │   ├── useLatestVideo.ts    # video destacado (de site_settings)
 │   │   └── useTopBanner.ts      # banner sitewide (de site_settings)
 │   │
-│   ├── integrations/supabase/   # cliente + types generados
 │   ├── contexts/AuthContext.tsx # auth state + signIn/signOut
 │   ├── config/admin.ts          # ADMIN_BASE_PATH = "/r7yk5..."
 │   └── lib/                     # utilidades
@@ -157,9 +156,9 @@ npm install
 npm run dev   # → http://localhost:8080/
 ```
 
-`.env` tiene `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`. Mismo backend que producción (no hay staging).
+No hace falta `.env`: el frontend no usa claves.
 
-**⚠️ `npm run dev` no sirve Pages Functions** (solo el SPA). Para probar las funciones de newsletter localmente, usar `npx wrangler pages dev -- npm run dev` con un `.dev.vars` que contenga las env vars del edge (SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, etc.). Alternativa: deploy directo a producción (`git push origin main`).
+**⚠️ `npm run dev` no sirve Pages Functions** (solo el SPA). Para probar las funciones de newsletter localmente, usar `npx wrangler pages dev -- npm run dev` con un `.dev.vars` que contenga las env vars del edge (RESEND_API_KEY, etc.). Alternativa: deploy directo a producción (`git push origin main`).
 
 ### Aplicar una migración nueva (Supabase, histórico)
 
@@ -269,7 +268,7 @@ Los assets en `/public/` no llevan content-hash. Si cambia un asset crítico (ej
 - **No regenerar el sitemap a mano** — la function lo hace sola.
 - **No agregar OG/Twitter meta tags solo en React-Helmet** si querés que los lean los crawlers. React-Helmet es client-side; los crawlers necesitan SSR via Pages Functions (ver `functions/noticias/[slug].ts` como referencia).
 - **No commitear `.env`** — está en `.gitignore` aunque históricamente se filtró una vez (revisar antes de cada commit).
-- **No volver a usar Supabase** — frontend y functions usan D1/R2. `src/integrations/supabase` quedó sin uso.
+- **No volver a usar Supabase** — frontend y functions usan D1/R2. Se dio de baja en diciembre de 2026; `supabase/migrations` queda solo como historial.
 - **No instalar paquetes npm para Resend** — se usa la REST API via `fetch()` desde el edge runtime. Zero dependencies.
 - **No skipear hooks (`--no-verify`) ni firmas de commits** sin pedirlo explícitamente.
 
@@ -296,9 +295,6 @@ npm run test:watch    # watch mode
 npm test -- src/lib/utils.test.ts
 npm test -- -t "formatCardDate"
 
-# Scripts utilitarios (lee de .env automáticamente)
-npm run generate-sitemap       # regenera el sitemap estático local (deprecado, ver §6)
-npm run create-test-article    # inserta una nota de prueba en Supabase
 
 # Build preview local (sirve dist/)
 npm run preview
