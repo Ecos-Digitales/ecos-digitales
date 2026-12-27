@@ -2,12 +2,7 @@
 // Desuscribe al usuario con un solo clic (estándar Gmail/Yahoo 2024).
 
 import type { NewsletterEnv } from "../../_lib/newsletter";
-import { supabaseQuery, getSiteUrl } from "../../_lib/newsletter";
-
-interface Subscriber {
-  id: string;
-  status: string;
-}
+import { getSiteUrl } from "../../_lib/newsletter";
 
 export const onRequestGet: PagesFunction<NewsletterEnv> = async ({ request, env }) => {
   const url = new URL(request.url);
@@ -18,38 +13,21 @@ export const onRequestGet: PagesFunction<NewsletterEnv> = async ({ request, env 
     return Response.redirect(`${siteUrl}/newsletter/error?reason=notfound`, 302);
   }
 
-  const { data: rows } = await supabaseQuery<Subscriber[]>(
-    env,
-    `subscribers?unsubscribe_token=eq.${token}&select=id,status`,
-  );
+  try {
+    const subscriber = await env.DB.prepare("SELECT id FROM subscribers WHERE unsubscribe_token = ?")
+      .bind(token).first<{ id: string }>();
+    if (!subscriber) {
+      return Response.redirect(`${siteUrl}/newsletter/error?reason=notfound`, 302);
+    }
 
-  const subscriber = rows?.[0];
-
-  if (!subscriber) {
-    return Response.redirect(`${siteUrl}/newsletter/error?reason=notfound`, 302);
-  }
-
-  if (subscriber.status === "unsubscribed") {
-    // Ya está desuscrito, redirigir igual
+    // Si ya estaba desuscrito no cambia nada y se conserva la fecha original.
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "UPDATE subscribers SET status = 'unsubscribed', unsubscribed_at = ?, updated_at = ? WHERE id = ? AND status <> 'unsubscribed'",
+    ).bind(now, now, subscriber.id).run();
     return Response.redirect(`${siteUrl}/newsletter/desuscrito`, 302);
-  }
-
-  const { error } = await supabaseQuery(
-    env,
-    `subscribers?id=eq.${subscriber.id}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({
-        status: "unsubscribed",
-        unsubscribed_at: new Date().toISOString(),
-      }),
-    },
-  );
-
-  if (error) {
-    console.error("[unsubscribe] Update error:", error);
+  } catch (error) {
+    console.error("[unsubscribe]", error);
     return Response.redirect(`${siteUrl}/newsletter/error`, 302);
   }
-
-  return Response.redirect(`${siteUrl}/newsletter/desuscrito`, 302);
 };

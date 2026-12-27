@@ -2,51 +2,14 @@
 // This file is NOT a route (no onRequest* export) — it's imported by the API functions.
 
 export interface NewsletterEnv {
-  SUPABASE_URL?: string;
-  VITE_SUPABASE_URL?: string;
-  SUPABASE_SERVICE_ROLE_KEY?: string;
+  DB: D1Database;
   RESEND_API_KEY?: string;
   RESEND_WEBHOOK_SECRET?: string;
   SITE_URL?: string;
 }
 
-export function getSupabase(env: NewsletterEnv) {
-  const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
-  const key = env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!url || !key) throw new Error("Supabase credentials missing");
-  return { url, key };
-}
-
 export function getSiteUrl(env: NewsletterEnv): string {
   return (env.SITE_URL || "https://ecosdigitales.com").replace(/\/$/, "");
-}
-
-// ────────────────────────────────────────────────────────────
-// Supabase REST helpers (service_role)
-// ────────────────────────────────────────────────────────────
-
-export async function supabaseQuery<T>(
-  env: NewsletterEnv,
-  endpoint: string,
-  options: RequestInit = {},
-): Promise<{ data: T | null; error: string | null }> {
-  const { url, key } = getSupabase(env);
-  const res = await fetch(`${url}/rest/v1/${endpoint}`, {
-    ...options,
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-      Prefer: options.method && options.method !== "GET" ? "return=representation" : "",
-      ...((options.headers as Record<string, string>) || {}),
-    },
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    return { data: null, error: `${res.status}: ${text}` };
-  }
-  const data = (await res.json()) as T;
-  return { data, error: null };
 }
 
 // ────────────────────────────────────────────────────────────

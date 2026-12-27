@@ -2,7 +2,7 @@
 // Recibe webhooks de Resend para tracking de eventos (opens, clicks, bounces, etc.)
 
 import type { NewsletterEnv } from "../../_lib/newsletter";
-import { supabaseQuery, jsonOk, jsonError } from "../../_lib/newsletter";
+import { jsonOk, jsonError } from "../../_lib/newsletter";
 
 interface ResendWebhookPayload {
   type: string;
@@ -71,13 +71,10 @@ async function verifyWebhook(
 export const onRequestPost: PagesFunction<NewsletterEnv> = async ({ request, env }) => {
   const body = await request.text();
 
-  // Verificar firma si hay secret configurado
-  const secret = env.RESEND_WEBHOOK_SECRET;
-  if (secret) {
-    const valid = await verifyWebhook(secret, request.headers, body);
-    if (!valid) {
-      return jsonError("Invalid webhook signature", 401);
-    }
+  // Sin secret configurado se rechaza todo: el preview comparte la base de producción.
+  const valid = await verifyWebhook(env.RESEND_WEBHOOK_SECRET ?? "", request.headers, body);
+  if (!valid) {
+    return jsonError("Invalid webhook signature", 401);
   }
 
   let payload: ResendWebhookPayload;
@@ -93,56 +90,42 @@ export const onRequestPost: PagesFunction<NewsletterEnv> = async ({ request, env
     return jsonOk({ received: true });
   }
 
-  const email = payload.data.to?.[0];
+  const email = payload.data?.to?.[0]?.trim().toLowerCase();
   if (!email) {
     return jsonOk({ received: true });
   }
 
-  // Buscar suscriptor por email
-  const { data: rows } = await supabaseQuery<{ id: string }[]>(
-    env,
-    `subscribers?email=eq.${encodeURIComponent(email)}&select=id`,
-  );
-  const subscriberId = rows?.[0]?.id || null;
+  try {
+    const subscriber = await env.DB.prepare("SELECT id FROM subscribers WHERE email = ?")
+      .bind(email).first<{ id: string }>();
+    const now = new Date().toISOString();
 
-  // Registrar evento
-  await supabaseQuery(env, "email_events", {
-    method: "POST",
-    body: JSON.stringify({
-      subscriber_id: subscriberId,
-      email,
-      event_type: eventType,
-      resend_email_id: payload.data.email_id || null,
-      metadata: payload.data,
-    }),
-  });
+    const statements = [
+      env.DB.prepare(
+        "INSERT INTO email_events (id, subscriber_id, email, event_type, resend_email_id, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).bind(crypto.randomUUID(), subscriber?.id ?? null, email, eventType, payload.data.email_id ?? null, JSON.stringify(payload.data), now),
+    ];
 
-  // Actualizar suscriptor según tipo de evento
-  if (subscriberId) {
-    if (eventType === "bounced") {
-      await supabaseQuery(env, `subscribers?id=eq.${subscriberId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: "bounced" }),
-      });
-    } else if (eventType === "complained") {
-      await supabaseQuery(env, `subscribers?id=eq.${subscriberId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: "complained" }),
-      });
-    } else if (eventType === "sent") {
-      // Incrementar contadores via RPC sería ideal, pero PATCH funciona
-      // para un volumen bajo. TODO: usar RPC para atomicidad en alto volumen.
-      await supabaseQuery(env, `subscribers?id=eq.${subscriberId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ last_email_sent_at: new Date().toISOString() }),
-      });
-    } else if (eventType === "opened") {
-      await supabaseQuery(env, `subscribers?id=eq.${subscriberId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ last_email_opened_at: new Date().toISOString() }),
-      });
+    // Actualizar suscriptor según tipo de evento
+    if (subscriber) {
+      const assignment: Record<string, string> = {
+        bounced: "status = 'bounced'",
+        complained: "status = 'complained'",
+        sent: "last_email_sent_at = ?1",
+        opened: "last_email_opened_at = ?1",
+      };
+      if (assignment[eventType]) {
+        statements.push(
+          env.DB.prepare(`UPDATE subscribers SET ${assignment[eventType]}, updated_at = ?1 WHERE id = ?2`).bind(now, subscriber.id),
+        );
+      }
     }
-  }
 
-  return jsonOk({ received: true });
+    await env.DB.batch(statements);
+    return jsonOk({ received: true });
+  } catch (error) {
+    // 500 para que Resend reintente
+    console.error("[webhook]", error);
+    return jsonError("Error interno", 500);
+  }
 };

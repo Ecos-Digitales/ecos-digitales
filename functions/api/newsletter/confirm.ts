@@ -3,7 +3,6 @@
 
 import type { NewsletterEnv } from "../../_lib/newsletter";
 import {
-  supabaseQuery,
   sendEmail,
   welcomeEmailHtml,
   getSiteUrl,
@@ -25,36 +24,26 @@ export const onRequestGet: PagesFunction<NewsletterEnv> = async ({ request, env 
     return Response.redirect(`${siteUrl}/newsletter/error?reason=notfound`, 302);
   }
 
-  const { data: rows } = await supabaseQuery<Subscriber[]>(
-    env,
-    `subscribers?confirmation_token=eq.${token}&select=id,email,status,unsubscribe_token`,
-  );
+  let subscriber: Subscriber | null;
+  try {
+    subscriber = await env.DB.prepare(
+      "SELECT id, email, status, unsubscribe_token FROM subscribers WHERE confirmation_token = ?",
+    ).bind(token).first<Subscriber>();
 
-  const subscriber = rows?.[0];
+    if (!subscriber) {
+      return Response.redirect(`${siteUrl}/newsletter/error?reason=notfound`, 302);
+    }
 
-  if (!subscriber) {
-    return Response.redirect(`${siteUrl}/newsletter/error?reason=notfound`, 302);
-  }
-
-  if (subscriber.status === "confirmed") {
-    return Response.redirect(`${siteUrl}/newsletter/error?reason=already-confirmed`, 302);
-  }
-
-  // Confirmar
-  const { error } = await supabaseQuery(
-    env,
-    `subscribers?id=eq.${subscriber.id}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({
-        status: "confirmed",
-        confirmed_at: new Date().toISOString(),
-      }),
-    },
-  );
-
-  if (error) {
-    console.error("[confirm] Update error:", error);
+    // La condición de status evita enviar dos bienvenidas si el enlace se abre dos veces a la vez.
+    const now = new Date().toISOString();
+    const updated = await env.DB.prepare(
+      "UPDATE subscribers SET status = 'confirmed', confirmed_at = ?, updated_at = ? WHERE id = ? AND status <> 'confirmed'",
+    ).bind(now, now, subscriber.id).run();
+    if (updated.meta.changes === 0) {
+      return Response.redirect(`${siteUrl}/newsletter/error?reason=already-confirmed`, 302);
+    }
+  } catch (error) {
+    console.error("[confirm]", error);
     return Response.redirect(`${siteUrl}/newsletter/error`, 302);
   }
 
