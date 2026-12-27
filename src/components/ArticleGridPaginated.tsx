@@ -9,19 +9,22 @@ import { formatCardDate } from "@/lib/formatCardDate";
 interface ArticleGridPaginatedProps {
   articles: ArticleListing[];
   articlesPerPage?: number;
+  remote?: { hasMore: boolean; loading: boolean; error: boolean; loadMore: () => void };
 }
 
 export const ArticleGridPaginated = ({
   articles,
   articlesPerPage = 9,
+  remote,
 }: ArticleGridPaginatedProps) => {
   const [visibleCount, setVisibleCount] = useState(articlesPerPage);
   
-  const visibleArticles = articles.slice(0, visibleCount);
-  const hasMoreArticles = visibleCount < articles.length;
+  const visibleArticles = remote ? articles : articles.slice(0, visibleCount);
+  const hasMoreArticles = remote ? remote.hasMore || remote.error : visibleCount < articles.length;
 
   const loadMore = () => {
-    setVisibleCount((prev) => Math.min(prev + articlesPerPage, articles.length));
+    if (remote) remote.loadMore();
+    else setVisibleCount((prev) => Math.min(prev + articlesPerPage, articles.length));
   };
 
   if (articles.length === 0) {
@@ -75,15 +78,17 @@ export const ArticleGridPaginated = ({
         ))}
       </div>
 
+      {remote?.error && <p role="alert">No se pudo cargar la siguiente página local.</p>}
       {/* Load More Button */}
       {hasMoreArticles && (
         <div className="flex justify-center">
           <Button
             variant="outline"
             onClick={loadMore}
+            disabled={remote?.loading}
             className="px-8"
           >
-            Cargar más
+            {remote?.loading ? 'Cargando' : remote?.error ? 'Reintentar' : 'Cargar más'}
           </Button>
         </div>
       )}

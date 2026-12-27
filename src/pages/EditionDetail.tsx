@@ -22,7 +22,7 @@ const SITE_URL = "https://ecosdigitales.com";
 const EditionDetail = () => {
   const { slug } = useParams<{ slug: string }>();
   const { data: edition, isLoading, isError } = useEdition(slug);
-  const { data: adjacent } = useAdjacentEditions(edition?.id);
+  const { data: adjacent } = useAdjacentEditions(edition?.slug);
 
   if (isLoading) {
     return (

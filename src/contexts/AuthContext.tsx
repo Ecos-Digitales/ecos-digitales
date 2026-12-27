@@ -1,6 +1,12 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
-import type { User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest } from "@/lib/api";
+import { ADMIN_BASE_PATH } from "@/config/admin";
+
+// La autenticación la hace Cloudflare Access (correo de un solo uso) antes de llegar a la app.
+// Aquí solo se consulta quién es la sesión que la API ya verificó.
+export interface AdminUser {
+  email: string;
+}
 
 interface Author {
   id: string;
@@ -11,71 +17,57 @@ interface Author {
 }
 
 interface AuthContextValue {
-  user: User | null;
+  user: AdminUser | null;
   author: Author | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
-  signOut: () => Promise<void>;
+  signOut: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+interface MeResponse {
+  user: AdminUser;
+  author: Author | null;
+}
+
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AdminUser | null>(null);
   const [author, setAuthor] = useState<Author | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchAuthor = useCallback(async (authUid: string) => {
-    const { data } = await supabase
-      .from("authors")
-      .select("id, name, email, role, avatar_url")
-      .eq("auth_uid", authUid)
-      .single();
-    setAuthor(data as Author | null);
-  }, []);
-
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      if (currentUser) {
-        fetchAuthor(currentUser.id);
-      }
+    // El provider envuelve toda la app: los lectores no deben consultar la API de admin.
+    if (!window.location.pathname.startsWith(ADMIN_BASE_PATH)) {
       setLoading(false);
-    });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        const currentUser = session?.user ?? null;
-        setUser(currentUser);
-        if (currentUser) {
-          fetchAuthor(currentUser.id);
-        } else {
-          setAuthor(null);
-        }
-        setLoading(false);
-      }
-    );
-
-    return () => subscription.unsubscribe();
-  }, [fetchAuthor]);
-
-  const signIn = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) return { error: "Credenciales incorrectas" };
-    return { error: null };
+      return;
+    }
+    let cancelled = false;
+    adminRequest<MeResponse>("GET", "/me")
+      .then((me) => {
+        if (cancelled) return;
+        setUser(me.user);
+        setAuthor(me.author);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUser(null);
+        setAuthor(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setAuthor(null);
+  const signOut = useCallback(() => {
+    // Cierra la sesión de Cloudflare Access; el borde vuelve a pedir el código al entrar.
+    window.location.href = "/cdn-cgi/access/logout";
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, author, loading, signIn, signOut }}>
+    <AuthContext.Provider value={{ user, author, loading, signOut }}>
       {children}
     </AuthContext.Provider>
   );

@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTools } from "@/hooks/useTools";
-import { useArticles } from "@/hooks/useArticles";
+import { useArticlesMentioning } from "@/hooks/useArticles";
 import { RelatedArticles } from "@/components/RelatedArticles";
 import { ExternalLink, Share2 } from "lucide-react";
 import { toast } from "sonner";
@@ -157,25 +157,14 @@ const DetailSkeleton = () => (
 const ToolDetail = () => {
   const { slug } = useParams<{ slug: string }>();
   const { data: tools, isLoading, error, refetch } = useTools();
-  const { data: allArticles } = useArticles();
 
   const tool = useMemo(() => tools?.find((t) => t.slug === slug), [tools, slug]);
 
   const category = useMemo(() => (tool ? inferCategory(tool.product_name) : ""), [tool]);
 
-  // Related articles: only show if product_name appears in title or content
-  const relatedArticles = useMemo(() => {
-    if (!tool || !allArticles) return [];
-    const name = tool.product_name.toLowerCase();
-
-    return allArticles
-      .filter((a) =>
-        a.title.toLowerCase().includes(name) ||
-        a.content?.toLowerCase().includes(name)
-      )
-      .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime())
-      .slice(0, 9);
-  }, [tool, allArticles]);
+  // Related articles: only show if product_name appears in title or content (más recientes primero)
+  const { data: mentions } = useArticlesMentioning(tool?.product_name);
+  const relatedArticles = useMemo(() => (mentions ?? []).slice(0, 9), [mentions]);
 
   const handleShare = async () => {
     await navigator.clipboard.writeText(window.location.href);

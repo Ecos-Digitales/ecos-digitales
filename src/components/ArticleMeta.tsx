@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 interface ArticleMetaProps {
   author: string;
-  publishedDate: string;
+  publishedDate: string | null;
   readingTime: number;
   variant?: "default" | "large";
   showShare?: boolean;
@@ -18,8 +18,8 @@ export const ArticleMeta = ({
   variant = "default",
   showShare = false,
 }: ArticleMetaProps) => {
-  const formattedDateShort = format(new Date(publishedDate), "d MMM", { locale: es });
-  const formattedDateLong = format(new Date(publishedDate), "d MMM, yyyy", { locale: es });
+  const formattedDateShort = publishedDate === null ? "Sin fecha" : format(new Date(publishedDate), "d MMM", { locale: es });
+  const formattedDateLong = publishedDate === null ? "Sin fecha" : format(new Date(publishedDate), "d MMM, yyyy", { locale: es });
 
   const handleShare = async () => {
     await navigator.clipboard.writeText(window.location.href);
@@ -67,7 +67,7 @@ export const ArticleMeta = ({
 
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span>{formattedDate}</span>
+      <span>{formattedDateShort}</span>
       <span className="text-muted-foreground/40">•</span>
       <span>{readingTime} min</span>
     </div>

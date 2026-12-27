@@ -3,7 +3,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { Loader2, BookMarked } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest } from "@/lib/api";
 
 interface EditionRow {
   id: string;
@@ -33,7 +33,7 @@ interface EditionAssignmentProps {
 /**
  * Panel inside the article editor that lets a human admin toggle an article
  * in/out of any of the most recent editions. Position is auto-assigned to
- * (max+1) when adding; can be tuned later via Supabase Studio if needed.
+ * (max+1) when adding; can be tuned later from the admin if needed.
  */
 export const EditionAssignment = ({ articleId }: EditionAssignmentProps) => {
   const [editions, setEditions] = useState<EditionWithFlag[]>([]);
@@ -43,36 +43,20 @@ export const EditionAssignment = ({ articleId }: EditionAssignmentProps) => {
   const refresh = useCallback(async () => {
     setLoading(true);
 
-    const [editionsRes, assignmentsRes] = await Promise.all([
-      supabase
-        .from("editions")
-        .select("id, slug, year, month, edition_number, title, is_published")
-        .order("year", { ascending: false })
-        .order("month", { ascending: false })
-        .limit(12),
-      supabase
-        .from("edition_articles")
-        .select("edition_id, position")
-        .eq("article_id", articleId),
-    ]);
-
-    if (editionsRes.error) {
+    try {
+      // La API ya combina ediciones con la asignación de esta nota (included, position).
+      const rows = await adminRequest<EditionWithFlag[]>("GET", `/articles/${articleId}/editions`);
+      // Mostramos solo las 12 ediciones más recientes (la API las devuelve ordenadas).
+      setEditions(
+        rows.slice(0, 12).map((e) => ({
+          ...e,
+          included: Boolean(e.included),
+          position: e.position ?? null,
+        }))
+      );
+    } catch {
       toast.error("Error al cargar ediciones");
-      setLoading(false);
-      return;
     }
-
-    const assignMap = new Map<string, number>(
-      (assignmentsRes.data ?? []).map((a) => [a.edition_id, a.position])
-    );
-
-    setEditions(
-      (editionsRes.data ?? []).map((e) => ({
-        ...e,
-        included: assignMap.has(e.id),
-        position: assignMap.get(e.id) ?? null,
-      }))
-    );
     setLoading(false);
   }, [articleId]);
 
@@ -85,51 +69,34 @@ export const EditionAssignment = ({ articleId }: EditionAssignmentProps) => {
 
     if (edition.included) {
       // Remove
-      const { error } = await supabase
-        .from("edition_articles")
-        .delete()
-        .eq("edition_id", edition.id)
-        .eq("article_id", articleId);
-      setPendingId(null);
-      if (error) {
-        toast.error("Error al quitar de la edición: " + error.message);
+      try {
+        await adminRequest("DELETE", `/editions/${edition.id}/articles/${articleId}`);
+      } catch (err: unknown) {
+        setPendingId(null);
+        toast.error("Error al quitar de la edición: " + (err instanceof Error ? err.message : "error desconocido"));
         return;
       }
+      setPendingId(null);
       toast.success(`Quitada de ${formatMonthYear(edition.year, edition.month)}`);
       // Optimistic local update
       setEditions((prev) =>
         prev.map((e) => (e.id === edition.id ? { ...e, included: false, position: null } : e))
       );
     } else {
-      // Add — fetch current max position to assign next slot
-      const { data: maxRow, error: maxErr } = await supabase
-        .from("edition_articles")
-        .select("position")
-        .eq("edition_id", edition.id)
-        .order("position", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (maxErr) {
+      // Add — el servidor calcula la siguiente posición (máximo + 1) y la devuelve
+      let nextPos: number;
+      try {
+        const res = await adminRequest<{ position: number }>("POST", `/editions/${edition.id}/articles`, {
+          article_id: articleId,
+        });
+        nextPos = res.position;
+      } catch (err: unknown) {
         setPendingId(null);
-        toast.error("Error al calcular posición: " + maxErr.message);
+        toast.error("Error al agregar a la edición: " + (err instanceof Error ? err.message : "error desconocido"));
         return;
       }
-
-      const nextPos = (maxRow?.position ?? 0) + 1;
-      const { error: insErr } = await supabase
-        .from("edition_articles")
-        .insert({
-          edition_id: edition.id,
-          article_id: articleId,
-          position: nextPos,
-        });
 
       setPendingId(null);
-      if (insErr) {
-        toast.error("Error al agregar a la edición: " + insErr.message);
-        return;
-      }
       toast.success(`Agregada a ${formatMonthYear(edition.year, edition.month)} (posición ${nextPos})`);
       setEditions((prev) =>
         prev.map((e) => (e.id === edition.id ? { ...e, included: true, position: nextPos } : e))
@@ -207,8 +174,8 @@ export const EditionAssignment = ({ articleId }: EditionAssignmentProps) => {
       )}
 
       <p className="mt-2 text-[11px] text-neutral-400">
-        Marcar una edición agrega esta nota al final de su lista. Para
-        reordenar las posiciones, usar Supabase Studio (por ahora).
+        Marcar una edición agrega esta nota al final de su lista.
+        Reordenar posiciones todavía no está disponible.
       </p>
     </div>
   );

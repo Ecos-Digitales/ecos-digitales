@@ -1,0 +1,14 @@
+# Synthetic local tests only. Never deploy or point this at a real database.
+name = "ecos-d1-synthetic"
+compatibility_date = "2025-01-01"
+send_metrics = false
+main = "worker-local.mjs"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.sql"]
+fallthrough = true
+[[d1_databases]]
+binding = "DB"
+database_name = "ecos-synthetic"
+database_id = "00000000-0000-0000-0000-000000000000"

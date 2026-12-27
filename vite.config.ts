@@ -4,8 +4,13 @@ import path from "path";
 import { componentTagger } from "lovable-tagger";
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ command, mode }) => ({
+  define: { __D1_LOCAL_DEV__: JSON.stringify(command === "serve" && mode === "development" && process.env.VITE_D1_LOCAL === "1") },
   server: {
+    // Synthetic local Worker only; never a production origin.
+    proxy: command === "serve" && mode === "development" && process.env.VITE_D1_LOCAL === "1" ? {
+      "/_d1": { target: "http://127.0.0.1:18787", rewrite: (p) => p.replace(/^\/_d1/, "") },
+    } : undefined,
     host: "::",
     port: 8080,
     hmr: {

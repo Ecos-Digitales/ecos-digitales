@@ -1,0 +1,15 @@
+import { strict as assert } from 'node:assert';
+import { sameSourceValue as same } from './source-equivalence.mjs';
+assert(same('articles','title','Ñ😀','Ñ😀'));
+assert(!same('articles','title','Ñ😀','N😀'));
+assert(same('articles','is_featured',true,1));
+assert(!same('articles','is_featured',true,0));
+assert(same('articles','published_at',null,null));
+assert(same('articles','published_at','2026-01-01T00:00:00.12','2026-01-01T00:00:00.120000'));
+assert(!same('articles','published_at','2026-01-01T00:00:00.12','2026-01-01T00:00:00.120001'));
+assert(!same('articles','published_at','2026-01-01T00:00:00','2026-01-01T00:00:00.000000Z'));
+assert(same('sponsors','created_at','2026-01-01T00:00:00+00:00','2026-01-01T00:00:00.000000Z'));
+assert(!same('sponsors','created_at','2026-01-01T00:00:00+02:00','2026-01-01T00:00:00.000000Z'));
+assert(!same('sponsors','created_at','2026-01-01T00:00:00','2026-01-01T00:00:00.000000Z'));
+assert(!same('unknown','id',1,1));
+console.log('source equivalence synthetic cases passed');

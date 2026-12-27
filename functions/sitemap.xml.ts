@@ -1,5 +1,5 @@
 // Cloudflare Pages Function: sitemap.xml dinámico.
-// Genera el sitemap a partir de la base Supabase en cada request, con caché
+// Genera el sitemap a partir de la base D1 en cada request, con caché
 // de 1h en CDN. Reemplaza al sitemap estático que se hacía obsoleto rápido
 // (los lastmod quedaban congelados y los nuevos artículos no aparecían).
 //
@@ -14,14 +14,10 @@
 //   - /ediciones/<slug> (cada edición publicada)
 
 interface Env {
-  SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
-  VITE_SUPABASE_URL?: string;
-  VITE_SUPABASE_ANON_KEY?: string;
+  DB?: D1Database;
 }
 
 const SITE = "https://ecosdigitales.com";
-const PAGE_SIZE = 1000;
 
 interface SupaArticle {
   slug: string;
@@ -42,33 +38,6 @@ interface UrlEntry {
   lastmod: string;
   changefreq?: string;
   priority?: string;
-}
-
-async function fetchAllPaginated<T>(
-  supaUrl: string,
-  supaKey: string,
-  endpoint: string,
-): Promise<T[]> {
-  const all: T[] = [];
-  let offset = 0;
-  // Safety cap: 50 pages × 1000 = 50k rows max
-  for (let page = 0; page < 50; page++) {
-    const sep = endpoint.includes("?") ? "&" : "?";
-    const url = `${supaUrl}/rest/v1/${endpoint}${sep}offset=${offset}&limit=${PAGE_SIZE}`;
-    const res = await fetch(url, {
-      headers: {
-        apikey: supaKey,
-        Authorization: `Bearer ${supaKey}`,
-      },
-      // Cloudflare Workers fetch supports cf, but we control caching at response level.
-    });
-    if (!res.ok) break;
-    const rows = (await res.json()) as T[];
-    all.push(...rows);
-    if (rows.length < PAGE_SIZE) break;
-    offset += PAGE_SIZE;
-  }
-  return all;
 }
 
 const xmlEscape = (s: string): string =>
@@ -104,9 +73,6 @@ function buildXml(urls: UrlEntry[]): string {
 }
 
 export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
-  const supaUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
-  const supaKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || "";
-
   const today = new Date().toISOString().slice(0, 10);
   const urls: UrlEntry[] = [];
 
@@ -119,9 +85,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
   urls.push({ loc: safeUrl("/prensa"), lastmod: today, changefreq: "monthly", priority: "0.6" });
   urls.push({ loc: safeUrl("/sobre-nosotros"), lastmod: today, changefreq: "monthly", priority: "0.6" });
 
-  // Si no hay Supabase configurada, devolvemos el sitemap mínimo en vez de error.
-  // Esto cubre el caso de despliegue inicial o env vars rotas.
-  if (!supaUrl || !supaKey) {
+  // Si no hay binding D1, devolvemos el sitemap mínimo en vez de error.
+  if (!env.DB) {
     const xml = buildXml(urls);
     return new Response(xml, {
       status: 200,
@@ -134,24 +99,21 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
   }
 
   try {
-    const [articles, editions, tools] = await Promise.all([
-      fetchAllPaginated<SupaArticle>(
-        supaUrl,
-        supaKey,
-        "articles?select=slug,updated_at,published_at&status=eq.published&published_at=not.is.null&order=published_at.desc",
-      ),
-      fetchAllPaginated<SupaEdition>(
-        supaUrl,
-        supaKey,
-        "editions?select=slug,updated_at&is_published=eq.true&order=year.desc,month.desc",
-      ),
-      fetchAllPaginated<SupaTool>(
-        supaUrl,
-        supaKey,
-        "tools?select=slug,updated_at&order=updated_at.desc",
-      ).catch(() => [] as SupaTool[]),
-      // tools puede no existir todavía; si falla degradamos a [].
+    // Las herramientas no tienen tabla en D1; el bloque de toolbox queda vacío.
+    const db = env.DB;
+    const [articlesResult, editionsResult] = await Promise.all([
+      db
+        .prepare(
+          "SELECT slug, updated_at, published_at FROM articles WHERE status = 'published' AND published_at IS NOT NULL ORDER BY published_at DESC",
+        )
+        .all<SupaArticle>(),
+      db
+        .prepare("SELECT slug, updated_at FROM editions WHERE is_published = 1 ORDER BY year DESC, month DESC")
+        .all<SupaEdition>(),
     ]);
+    const articles = (articlesResult.results ?? []) as SupaArticle[];
+    const editions = (editionsResult.results ?? []) as SupaEdition[];
+    const tools: SupaTool[] = [];
 
     // Ediciones (priority alta, cambian poco después de publicadas)
     for (const e of editions) {

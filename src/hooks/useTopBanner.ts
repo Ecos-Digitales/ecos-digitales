@@ -1,5 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { publicGet } from "@/lib/api";
+
+interface SiteSettingsResponse {
+  banner: { imageUrl: string; linkUrl: string | null; altText: string | null } | null;
+}
 
 export interface TopBannerResult {
   imageUrl: string;
@@ -15,20 +19,14 @@ export const useTopBanner = () => {
   return useQuery<TopBannerResult | null>({
     queryKey: ["topBanner"],
     queryFn: async (): Promise<TopBannerResult | null> => {
-      const { data, error } = await supabase
-        .from("site_settings")
-        .select("banner_image_url, banner_link_url, banner_alt_text, is_banner_active")
-        .maybeSingle();
-
-      if (error) throw error;
-      if (!data) return null;
-      if (!data.is_banner_active) return null;
-      if (!data.banner_image_url) return null;
-
+      // La API devuelve null si el banner está desactivado o sin imagen.
+      const settings = await publicGet<SiteSettingsResponse>("/site-settings");
+      const banner = settings.banner;
+      if (!banner) return null;
       return {
-        imageUrl: data.banner_image_url,
-        linkUrl: data.banner_link_url?.trim() || null,
-        altText: data.banner_alt_text?.trim() || "Espacio publicitario",
+        imageUrl: banner.imageUrl,
+        linkUrl: banner.linkUrl?.trim() || null,
+        altText: banner.altText?.trim() || "Espacio publicitario",
       };
     },
     staleTime: 1000 * 60 * 10,
