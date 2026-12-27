@@ -136,7 +136,7 @@ Las vistas, RPCs y migraciones de `supabase/` descritas abajo son históricas.
 ## 4. Auth, RLS y seguridad
 
 - **Auth actual**: Cloudflare Access (código por correo) protege `/r7yk5igg9myaoy090drr`. `functions/_lib/access.ts` verifica el JWT y la lista `ADMIN_EMAILS` en cada petición a `/api/admin`.
-- Env vars del edge: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAILS`, `PUBLIC_IMAGE_BASE_URL`.
+- Env vars del edge: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAILS`, `PUBLIC_IMAGE_BASE_URL` (`https://img.ecosdigitales.com`, dominio propio del bucket R2).
 
 Lo siguiente sobre Supabase Auth y RLS es histórico:
 

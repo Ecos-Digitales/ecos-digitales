@@ -34,7 +34,7 @@ const categoryKeywords: Record<string, string[]> = {
 export const SEO = ({
   title,
   description,
-  image = 'https://pub-a5d6cd3eaa334d2cac388aee0fa7c1f5.r2.dev/logo-og.jpg',
+  image = 'https://img.ecosdigitales.com/logo-og.jpg',
   url,
   type = 'website',
   publishedTime,
