@@ -200,6 +200,7 @@ Los assets en `/public/` no llevan content-hash. Si cambia un asset crítico (ej
 - **Pública**: `/ediciones` (índice con cards del año en curso + archivo histórico colapsable por año), `/ediciones/:slug` (detalle con hero + 10 notas + sponsored).
 - **Admin**: `/<admin>/ediciones` para gestionar artículos de cada edición sin entrar a cada nota (lista expandible + modal de búsqueda).
 - Visibilidad: una edición sale a la luz el día 1 del mes siguiente. Hoy (mes en curso) se oculta automáticamente — la lógica vive en `useEditions.ts` (filtro `(year, month) < (currentYear, currentMonth)`).
+- **Automática**: el Worker `ecos-edicion-mensual` (`workers/edicion-mensual/`) corre el último día del mes a las 23:00 de Perú, con una segunda corrida a medianoche. Crea la edición si falta y completa hasta 10 notas sin tocar las ya elegidas. **No se despliega con el push a `main`**: usar `npx wrangler deploy --config workers/edicion-mensual/wrangler.toml` (Node ≥ 22).
 - Histórico: ver `supabase/migrations/20260505173628_seed_historical_editions.sql` para entender cómo se siembra.
 
 ### Video destacado del home
