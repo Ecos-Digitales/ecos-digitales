@@ -36,10 +36,6 @@ export default defineConfig(({ command, mode }) => ({
           if (id.includes("react-router")) {
             return "router";
           }
-          // Supabase
-          if (id.includes("@supabase/")) {
-            return "supabase";
-          }
           // TipTap — admin only
           if (id.includes("@tiptap/") || id.includes("prosemirror")) {
             return "tiptap";
