@@ -1,5 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { publicGet } from "@/lib/api";
+
+interface SiteSettingsResponse {
+  video: { url: string | null; title: string | null; description: string | null } | null;
+}
 
 export interface LatestVideoResult {
   videoId: string;
@@ -48,25 +52,18 @@ export const useLatestVideo = () => {
   return useQuery<LatestVideoResult | null>({
     queryKey: ["latestVideo"],
     queryFn: async (): Promise<LatestVideoResult | null> => {
-      const { data, error } = await supabase
-        .from("site_settings")
-        .select(
-          "featured_video_url, featured_video_title, featured_video_description, is_video_active"
-        )
-        .maybeSingle();
+      // La API devuelve null si el video no está activo o no hay URL.
+      const settings = await publicGet<SiteSettingsResponse>("/site-settings");
+      const video = settings.video;
+      if (!video?.url) return null;
 
-      if (error) throw error;
-      if (!data) return null;
-      if (!data.is_video_active) return null;
-      if (!data.featured_video_url) return null;
-
-      const videoId = extractVideoId(data.featured_video_url);
+      const videoId = extractVideoId(video.url);
       if (!videoId) return null;
 
       return {
         videoId,
-        title: (data.featured_video_title || "").trim(),
-        description: data.featured_video_description || "",
+        title: (video.title || "").trim(),
+        description: video.description || "",
       };
     },
     staleTime: 1000 * 60 * 10, // 10 minutos

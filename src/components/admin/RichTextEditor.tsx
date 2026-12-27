@@ -37,7 +37,7 @@ import {
   AlignRight,
   AlignJustify,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { uploadImage } from "@/lib/api";
 import { toast } from "sonner";
 import { TweetEmbed } from "./TweetEmbedNode";
 import { YoutubeEmbed, extractYoutubeId } from "./YoutubeEmbedNode";
@@ -204,14 +204,10 @@ export const RichTextEditor = ({ content, onUpdate }: RichTextEditorProps) => {
       }
       setUploadingImage(true);
       try {
-        const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-        const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const { error } = await supabase.storage
-          .from("news-images")
-          .upload(fileName, file, { contentType: file.type || "image/jpeg", upsert: false });
-        if (error) throw error;
-        const { data: urlData } = supabase.storage.from("news-images").getPublicUrl(fileName);
-        editor.chain().focus().setImage({ src: urlData.publicUrl }).run();
+        // El servidor exige el tipo MIME; si el navegador no lo informó, usamos image/jpeg.
+        const typed = file.type ? file : new File([file], file.name, { type: "image/jpeg" });
+        const { url } = await uploadImage(typed, "articles");
+        editor.chain().focus().setImage({ src: url }).run();
         toast.success("Imagen insertada");
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Error al subir imagen";

@@ -2,12 +2,20 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { Save, Loader2, Megaphone, UploadCloud, Trash2, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest, uploadImage } from "@/lib/api";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 
 interface BannerSettings {
   banner_image_url: string;
   banner_link_url: string;
+  is_banner_active: boolean;
+}
+
+// Forma que devuelve GET /settings (bloque banner); los textos pueden llegar como null.
+interface BannerSettingsPayload {
+  banner_image_url: string | null;
+  banner_link_url: string | null;
+  banner_alt_text: string | null;
   is_banner_active: boolean;
 }
 
@@ -39,13 +47,12 @@ const Banner = () => {
   useEffect(() => {
     const load = async () => {
       setLoading(true);
-      const { data, error } = await supabase
-        .from("site_settings")
-        .select("banner_image_url, banner_link_url, is_banner_active")
-        .maybeSingle();
-
-      if (error) {
-        toast.error("Error al cargar configuración: " + error.message);
+      let data: BannerSettingsPayload | null = null;
+      try {
+        const res = await adminRequest<{ video: unknown; banner: BannerSettingsPayload }>("GET", "/settings");
+        data = res.banner;
+      } catch (err) {
+        toast.error("Error al cargar configuración: " + (err instanceof Error ? err.message : "Error desconocido"));
         setLoading(false);
         return;
       }
@@ -86,15 +93,10 @@ const Banner = () => {
     }
     setUploading(true);
     try {
-      const ext = file.name.split(".").pop()?.toLowerCase() || (isHtml ? "html" : "jpg");
-      const fileName = `banners/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-      const contentType = isHtml ? "text/html" : file.type || "image/jpeg";
-      const { error } = await supabase.storage
-        .from("news-images")
-        .upload(fileName, file, { contentType, upsert: false });
-      if (error) throw error;
-      const { data: urlData } = supabase.storage.from("news-images").getPublicUrl(fileName);
-      setForm((f) => ({ ...f, banner_image_url: urlData.publicUrl }));
+      // El servidor decide el tipo por file.type: los HTML sin tipo se envían como text/html.
+      const payload = isHtml && file.type !== "text/html" ? new File([file], file.name, { type: "text/html" }) : file;
+      const { url } = await uploadImage(payload, "banners");
+      setForm((f) => ({ ...f, banner_image_url: url }));
       toast.success(isHtml ? "Banner HTML subido" : "Imagen subida");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error al subir el archivo";
@@ -115,22 +117,22 @@ const Banner = () => {
     }
 
     setSaving(true);
-    const { error } = await supabase
-      .from("site_settings")
-      .update({
-        banner_image_url: form.banner_image_url.trim() || null,
-        banner_link_url: form.banner_link_url.trim() || null,
-        banner_alt_text: null,
-        is_banner_active: form.is_banner_active,
-      })
-      .eq("id", true);
-
-    setSaving(false);
-
-    if (error) {
-      toast.error("Error al guardar: " + error.message);
+    try {
+      // El servidor exige enlaces https y devuelve el motivo si no lo cumple.
+      await adminRequest("PUT", "/settings", {
+        banner: {
+          banner_image_url: form.banner_image_url.trim() || null,
+          banner_link_url: form.banner_link_url.trim() || null,
+          is_banner_active: form.is_banner_active,
+        },
+      });
+    } catch (err) {
+      setSaving(false);
+      toast.error("Error al guardar: " + (err instanceof Error ? err.message : "Error desconocido"));
       return;
     }
+
+    setSaving(false);
 
     setInitial(form);
     toast.success("Banner guardado");

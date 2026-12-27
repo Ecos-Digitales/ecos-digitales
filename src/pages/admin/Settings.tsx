@@ -2,13 +2,21 @@ import { useEffect, useState, useCallback } from "react";
 import { Save, Loader2, Youtube, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest } from "@/lib/api";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 
 interface SiteSettings {
   featured_video_url: string;
   featured_video_title: string;
   featured_video_description: string;
+  is_video_active: boolean;
+}
+
+// Forma que devuelve GET /settings (bloque video); los textos pueden llegar como null.
+interface VideoSettingsPayload {
+  featured_video_url: string | null;
+  featured_video_title: string | null;
+  featured_video_description: string | null;
   is_video_active: boolean;
 }
 
@@ -37,15 +45,12 @@ const Settings = () => {
   useEffect(() => {
     const load = async () => {
       setLoading(true);
-      const { data, error } = await supabase
-        .from("site_settings")
-        .select(
-          "featured_video_url, featured_video_title, featured_video_description, is_video_active"
-        )
-        .maybeSingle();
-
-      if (error) {
-        toast.error("Error al cargar configuración: " + error.message);
+      let data: VideoSettingsPayload | null = null;
+      try {
+        const res = await adminRequest<{ video: VideoSettingsPayload; banner: unknown }>("GET", "/settings");
+        data = res.video;
+      } catch (err) {
+        toast.error("Error al cargar configuración: " + (err instanceof Error ? err.message : "Error desconocido"));
         setLoading(false);
         return;
       }
@@ -84,22 +89,23 @@ const Settings = () => {
     }
 
     setSaving(true);
-    const { error } = await supabase
-      .from("site_settings")
-      .update({
-        featured_video_url: form.featured_video_url.trim() || null,
-        featured_video_title: form.featured_video_title.trim() || null,
-        featured_video_description: form.featured_video_description.trim() || null,
-        is_video_active: form.is_video_active,
-      })
-      .eq("id", true);
-
-    setSaving(false);
-
-    if (error) {
-      toast.error("Error al guardar: " + error.message);
+    try {
+      // El servidor solo acepta URLs https de YouTube/Vimeo y devuelve el motivo si no lo son.
+      await adminRequest("PUT", "/settings", {
+        video: {
+          featured_video_url: form.featured_video_url.trim() || null,
+          featured_video_title: form.featured_video_title.trim() || null,
+          featured_video_description: form.featured_video_description.trim() || null,
+          is_video_active: form.is_video_active,
+        },
+      });
+    } catch (err) {
+      setSaving(false);
+      toast.error("Error al guardar: " + (err instanceof Error ? err.message : "Error desconocido"));
       return;
     }
+
+    setSaving(false);
 
     setInitial(form);
     toast.success("Configuración guardada");

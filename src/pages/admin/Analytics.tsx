@@ -24,7 +24,7 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest } from "@/lib/api";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 
 // Ecos Digitales — paleta monocromática carmesí (sin negros ni grises en charts)
@@ -56,26 +56,17 @@ interface ChartArticle {
   source: string | null;
   published_at: string | null;
   author_id: string | null;
-  categories: { name: string } | null;
+  category_name: string | null;
 }
 
-const PAGE_SIZE = 1000;
-
-/** Paginate a Supabase query that may exceed the default 1000-row cap. */
-async function fetchAllRows<T>(
-  buildQuery: () => ReturnType<typeof supabase.from>
-): Promise<T[]> {
-  const all: T[] = [];
-  let from = 0;
-  // Safety cap so we never spin forever if the schema grows unexpectedly
-  for (let pages = 0; pages < 50; pages++) {
-    const { data, error } = await buildQuery().range(from, from + PAGE_SIZE - 1);
-    if (error || !data) break;
-    all.push(...(data as unknown as T[]));
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-  return all;
+interface AnalyticsResponse {
+  counts: {
+    total_published: number | null;
+    published_this_month: number | null;
+    ai_this_month: number | null;
+    human_this_month: number | null;
+  };
+  rows: ChartArticle[];
 }
 
 const Analytics = () => {
@@ -93,57 +84,21 @@ const Analytics = () => {
     const load = async () => {
       setLoading(true);
 
-      const now = new Date();
-      const monthStartIso = startOfMonth(now).toISOString();
-
-      // Counts via head:true count queries — return the real total without pulling rows
-      const [
-        totalRes,
-        thisMonthRes,
-        thisMonthAIRes,
-        thisMonthHumanRes,
-        chartRows,
-      ] = await Promise.all([
-        supabase
-          .from("articles")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "published"),
-        supabase
-          .from("articles")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "published")
-          .gte("published_at", monthStartIso),
-        supabase
-          .from("articles")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "published")
-          .eq("source", "AI")
-          .gte("published_at", monthStartIso),
-        supabase
-          .from("articles")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "published")
-          .eq("source", "Human")
-          .gte("published_at", monthStartIso),
-        // Chart rows: all published articles, projecting only the fields we need
-        fetchAllRows<ChartArticle>(() =>
-          supabase
-            .from("articles")
-            .select("id, status, source, published_at, author_id, categories(name)")
-            .eq("status", "published")
-            .order("published_at", { ascending: false, nullsFirst: false })
-        ),
-      ]);
-
-      if (cancelled) return;
-
-      setCounts({
-        totalPublished: totalRes.count ?? 0,
-        publishedThisMonth: thisMonthRes.count ?? 0,
-        publishedThisMonthAI: thisMonthAIRes.count ?? 0,
-        publishedThisMonthHuman: thisMonthHumanRes.count ?? 0,
-      });
-      setChartArticles(chartRows);
+      // Un solo GET: conteos del mes (UTC en el servidor) y filas publicadas para los gráficos.
+      try {
+        const data = await adminRequest<AnalyticsResponse>("GET", "/analytics");
+        if (cancelled) return;
+        setCounts({
+          totalPublished: data.counts.total_published ?? 0,
+          publishedThisMonth: data.counts.published_this_month ?? 0,
+          publishedThisMonthAI: data.counts.ai_this_month ?? 0,
+          publishedThisMonthHuman: data.counts.human_this_month ?? 0,
+        });
+        setChartArticles(data.rows ?? []);
+      } catch {
+        // Sin toast (como antes): el dashboard queda con los valores por defecto.
+        if (cancelled) return;
+      }
       setLoading(false);
     };
 
@@ -229,7 +184,7 @@ const Analytics = () => {
     for (const a of chartArticles) {
       if (!a.published_at) continue;
       if (new Date(a.published_at).getTime() < monthStart) continue;
-      const name = a.categories?.name || "—";
+      const name = a.category_name || "—";
       counts.set(name, (counts.get(name) || 0) + 1);
     }
     return Array.from(counts.entries())

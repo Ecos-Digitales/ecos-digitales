@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { ADMIN_BASE_PATH } from "@/config/admin";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest, uploadImage } from "@/lib/api";
 import { RichTextEditor } from "@/components/admin/RichTextEditor";
 import { DateTimePicker } from "@/components/admin/DateTimePicker";
 import { EditionAssignment } from "@/components/admin/EditionAssignment";
@@ -99,14 +99,10 @@ async function uploadImageToStorage(file: File): Promise<string> {
   const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const contentType = file.type || MIME_MAP[ext] || "image/jpeg";
 
-  const { data, error } = await supabase.storage
-    .from("news-images")
-    .upload(fileName, file, { contentType, upsert: false });
-
-  if (error) throw error;
-
-  const { data: urlData } = supabase.storage.from("news-images").getPublicUrl(fileName);
-  return urlData.publicUrl;
+  // El servidor exige el tipo MIME; si el navegador no lo informó, lo derivamos de la extensión.
+  const typed = file.type === contentType ? file : new File([file], file.name, { type: contentType });
+  const { url } = await uploadImage(typed, "articles");
+  return url;
 }
 
 const Editor = () => {
@@ -197,43 +193,39 @@ const Editor = () => {
 
   // Fetch authors
   useEffect(() => {
-    supabase
-      .from("authors")
-      .select("id, name")
-      .eq("is_active", true)
-      .order("name")
-      .then(({ data }) => {
+    adminRequest<Author[]>("GET", "/authors").then(
+      (data) => {
         if (data) setAuthors(data);
-      });
+      },
+      () => {}
+    );
   }, []);
 
   // Fetch categories
   useEffect(() => {
-    supabase
-      .from("categories")
-      .select("id, name")
-      .eq("is_active", true)
-      .order("name")
-      .then(({ data }) => {
+    adminRequest<Category[]>("GET", "/categories").then(
+      (data) => {
         if (data) setCategories(data);
-      });
+      },
+      () => {}
+    );
   }, []);
 
   // Fetch article for edit mode
   useEffect(() => {
     if (!id) return;
     setLoadingArticle(true);
-    supabase
-      .from("articles")
-      .select("title, subtitle, content, excerpt, category_id, author_id, featured_image_url, status, source, slug, published_at")
-      .eq("id", id)
-      .single()
-      .then(({ data, error }) => {
-        if (error || !data) {
-          toast.error("No se pudo cargar el artículo");
-          navigate(`${ADMIN_BASE_PATH}/articulos`);
-          return;
-        }
+    adminRequest<{
+      title: string | null;
+      content: string | null;
+      category_id: string | null;
+      author_id: string | null;
+      featured_image_url: string | null;
+      status: string | null;
+      source: string | null;
+      published_at: string | null;
+    }>("GET", `/articles/${id}`).then(
+      (data) => {
         setTitle(data.title || "");
         setAuthorId(data.author_id || "");
         setCategoryId(data.category_id || "");
@@ -246,7 +238,12 @@ const Editor = () => {
         setTimeout(() => {
           initialLoadRef.current = false;
         }, 500);
-      });
+      },
+      () => {
+        toast.error("No se pudo cargar el artículo");
+        navigate(`${ADMIN_BASE_PATH}/articulos`);
+      }
+    );
   }, [id, navigate]);
 
   // For new articles, pre-select current author and enable dirty tracking
@@ -298,18 +295,16 @@ const Editor = () => {
     setCreatingCategory(true);
     const slug = generateSlug(name);
 
-    const { data, error } = await supabase
-      .from("categories")
-      .insert({ name, slug, is_active: true })
-      .select("id, name")
-      .single();
-
-    setCreatingCategory(false);
-
-    if (error || !data) {
-      toast.error("No se pudo crear la categoría: " + (error?.message || "error desconocido"));
+    let data: Category;
+    try {
+      data = await adminRequest<Category>("POST", "/categories", { name, slug });
+    } catch (err: unknown) {
+      setCreatingCategory(false);
+      toast.error("No se pudo crear la categoría: " + (err instanceof Error ? err.message : "error desconocido"));
       return;
     }
+
+    setCreatingCategory(false);
 
     setCategories((prev) => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)));
     setCategoryId(data.id);
@@ -368,16 +363,14 @@ const Editor = () => {
     if (!confirmed) return;
 
     setSaving(true);
-    const { error } = await supabase
-      .from("articles")
-      .update({ status: "draft", published_at: null })
-      .eq("id", id);
-    setSaving(false);
-
-    if (error) {
-      toast.error("Error al despublicar: " + error.message);
+    try {
+      await adminRequest("PATCH", `/articles/${id}`, { status: "draft", published_at: null });
+    } catch (err: unknown) {
+      setSaving(false);
+      toast.error("Error al despublicar: " + (err instanceof Error ? err.message : "error desconocido"));
       return;
     }
+    setSaving(false);
 
     setArticleStatus("draft");
     setPublishedAt("");
@@ -388,13 +381,14 @@ const Editor = () => {
   const handleDelete = useCallback(async () => {
     if (!id) return;
     setDeleting(true);
-    const { error } = await supabase.from("articles").delete().eq("id", id);
-    setDeleting(false);
-
-    if (error) {
-      toast.error("Error al eliminar: " + error.message);
+    try {
+      await adminRequest("DELETE", `/articles/${id}`);
+    } catch (err: unknown) {
+      setDeleting(false);
+      toast.error("Error al eliminar: " + (err instanceof Error ? err.message : "error desconocido"));
       return;
     }
+    setDeleting(false);
 
     dirtyRef.current = false;
     toast.success("Artículo eliminado");
@@ -411,7 +405,6 @@ const Editor = () => {
       setSaving(true);
 
       const newSlug = generateSlug(title);
-      const now = new Date().toISOString();
       const finalExcerpt = generateExcerpt(content);
       const readingTime = estimateReadingTime(content);
 
@@ -444,33 +437,27 @@ const Editor = () => {
         status: finalStatus,
         published_at: finalPublishedAt,
         reading_time_minutes: readingTime,
-        updated_at: now,
       };
 
-      let error;
-
-      if (isEdit && id) {
-        ({ error } = await supabase
-          .from("articles")
-          .update({
+      try {
+        if (isEdit && id) {
+          await adminRequest("PATCH", `/articles/${id}`, {
             ...baseData,
             source: originalSource || "Human",
-          })
-          .eq("id", id));
-      } else {
-        ({ error } = await supabase.from("articles").insert({
-          ...baseData,
-          source: "Human",
-          created_at: now,
-        }));
+          });
+        } else {
+          await adminRequest("POST", "/articles", {
+            ...baseData,
+            source: "Human",
+          });
+        }
+      } catch (err: unknown) {
+        setSaving(false);
+        toast.error("Error al guardar: " + (err instanceof Error ? err.message : "error desconocido"));
+        return;
       }
 
       setSaving(false);
-
-      if (error) {
-        toast.error("Error al guardar: " + error.message);
-        return;
-      }
 
       dirtyRef.current = false;
       toast.success(

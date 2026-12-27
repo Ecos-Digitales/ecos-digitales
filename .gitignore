@@ -35,3 +35,9 @@ imagenes-migrar/
 descargar-imagenes.sh
 logo-og.jpg
 *.zip
+
+# Python cache
+__pycache__/
+
+# Estado local de wrangler
+.wrangler/

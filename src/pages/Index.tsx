@@ -13,20 +13,21 @@ import { Footer } from "@/components/Footer";
 
 import { SEO } from "@/components/SEO";
 import { useArticles } from "@/hooks/useArticles";
+import { localD1Enabled, useLocalD1Pages } from "@/hooks/useLocalD1Article";
 import { useLatestVideo } from "@/hooks/useLatestVideo";
 
 const Index = () => {
   const [searchParams] = useSearchParams();
   const selectedCategory = searchParams.get("categoria");
 
-  // Fetch articles from n8n API
-  const { 
-    data: articles, 
-    isLoading, 
-    error,
-    refetch 
-  } = useArticles();
-  
+  // Synthetic local Vite preview only, never a build.
+  const legacy = useArticles(!localD1Enabled);
+  const local = useLocalD1Pages(selectedCategory || null);
+  const articles = localD1Enabled ? local.data?.pages.flatMap(page => page.items) : legacy.data;
+  const isLoading = localD1Enabled ? local.isLoading : legacy.isLoading;
+  const error = localD1Enabled ? local.isError && !local.data : legacy.error;
+  const refetch = localD1Enabled ? local.refetch : legacy.refetch;
+
   const { data: latestVideo, isLoading: isVideoLoading, error: videoError } = useLatestVideo();
 
   // Filter articles by category
@@ -34,7 +35,7 @@ const Index = () => {
     let result = articles || [];
     
     // Filter by category
-    if (selectedCategory) {
+    if (selectedCategory && !localD1Enabled) {
       result = result.filter((a) => a.category_name === selectedCategory);
     }
     
@@ -123,7 +124,7 @@ const Index = () => {
             {feedArticles.length > 0 && (
               <section className="container py-6">
                 <SectionHeader title="Últimas noticias" />
-                <ArticleGridPaginated articles={feedArticles} />
+                <ArticleGridPaginated articles={feedArticles} remote={localD1Enabled ? { hasMore: !!local.hasNextPage, loading: local.isFetchingNextPage, error: local.isFetchNextPageError, loadMore: () => { void local.fetchNextPage(); } } : undefined} />
               </section>
             )}
 

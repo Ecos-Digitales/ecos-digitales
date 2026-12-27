@@ -12,6 +12,7 @@ import { VideoEmbed } from "@/components/VideoEmbed";
 import { ArticleDetailSkeleton } from "@/components/ArticleDetailSkeleton";
 import { SEO } from "@/components/SEO";
 import { useArticleBySlug, useArticles } from "@/hooks/useArticles";
+import { localD1Enabled, useLocalD1Article, useLocalD1Related, useLocalD1Sponsorship } from "@/hooks/useLocalD1Article";
 import { useArticleSponsorship } from "@/hooks/useEditions";
 import { splitContentBlocks } from "@/lib/splitContentBlocks";
 import { Link } from "react-router-dom";
@@ -20,13 +21,19 @@ import { Megaphone } from "lucide-react";
 const Article = () => {
   const { slug } = useParams<{ slug: string }>();
 
-  const { data: article, isLoading: isArticleLoading } = useArticleBySlug(slug || "");
-  const { data: allArticles } = useArticles();
-  const { data: sponsorship } = useArticleSponsorship(article?.id);
+  const legacyArticle = useArticleBySlug(slug || "", !localD1Enabled);
+  const localArticle = useLocalD1Article(slug || "");
+  const { data: article, isLoading: isArticleLoading } = localD1Enabled ? localArticle : legacyArticle;
+  const { data: allArticles } = useArticles(!localD1Enabled);
+  const localRelated = useLocalD1Related(article?.category_name, article?.slug);
+  const relatedPool = localD1Enabled ? localRelated.data : allArticles;
+  const { data: legacySponsorship } = useArticleSponsorship(localD1Enabled ? undefined : article?.slug);
+  const localSponsorship = useLocalD1Sponsorship(slug || "");
+  const sponsorship = localD1Enabled ? localSponsorship.data : legacySponsorship;
 
   // Inline related: 2 articles from same category
-  const inlineRelatedArticles = article && allArticles
-    ? allArticles
+  const inlineRelatedArticles = article && relatedPool
+    ? relatedPool
         .filter(a => a.category_name === article.category_name && a.slug !== article.slug)
         .slice(0, 2)
     : [];
@@ -34,8 +41,8 @@ const Article = () => {
   const inlineSlugs = new Set(inlineRelatedArticles.map(a => a.slug));
 
   // Related articles: same category, excluding inline ones
-  const relatedArticles = article && allArticles
-    ? allArticles
+  const relatedArticles = article && relatedPool
+    ? relatedPool
         .filter(a => a.category_name === article.category_name && a.slug !== article.slug && !inlineSlugs.has(a.slug))
         .slice(0, 9)
     : [];
@@ -75,7 +82,7 @@ const Article = () => {
     document.body.appendChild(script);
   }, [article?.content]);
 
-  if (isArticleLoading) {
+  if (isArticleLoading || (localD1Enabled && !!slug && localSponsorship.isLoading)) {
     return (
       <div className="min-h-screen bg-background">
         <Header />
@@ -85,6 +92,14 @@ const Article = () => {
         <Footer />
       </div>
     );
+  }
+
+  if (localD1Enabled && localArticle.isError) {
+    return <div className="min-h-screen bg-background"><Header /><main className="container py-8">No se pudo cargar el artículo en la prueba local.</main><Footer /></div>;
+  }
+
+  if (localD1Enabled && localSponsorship.isError) {
+    return <div className="min-h-screen bg-background"><Header /><main className="container py-8">No se pudo verificar el patrocinio en la prueba local.</main><Footer /></div>;
   }
 
   if (!article) {
@@ -140,8 +155,8 @@ const Article = () => {
     "@type": "NewsArticle",
     "headline": article.title,
     "image": article.featured_image_url || undefined,
-    "datePublished": article.published_at,
-    "dateModified": article.updated_at || article.published_at,
+    "datePublished": article.published_at ?? undefined,
+    "dateModified": article.updated_at || article.published_at || undefined,
     "author": {
       "@type": "Person",
       "name": article.author_name,
@@ -166,7 +181,7 @@ const Article = () => {
         image={article.featured_image_url || undefined}
         url={`https://ecosdigitales.com/noticias/${article.slug}`}
         type="article"
-        publishedTime={article.published_at}
+        publishedTime={article.published_at ?? undefined}
         author={article.author_name}
         category={article.category_name}
         jsonLd={articleJsonLd}
@@ -253,7 +268,8 @@ const Article = () => {
               {renderContent(article.content)}
             </div>
 
-            <RelatedArticles articles={relatedArticles} />
+            {localD1Enabled && localRelated.isError && <p>No se pudieron cargar los relacionados en la prueba local.</p>}
+          <RelatedArticles articles={relatedArticles} />
           </article>
         </main>
 

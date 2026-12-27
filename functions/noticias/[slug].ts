@@ -3,10 +3,7 @@
 // Los usuarios humanos siguen recibiendo el SPA tal cual.
 
 interface Env {
-  SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
-  VITE_SUPABASE_URL?: string;
-  VITE_SUPABASE_ANON_KEY?: string;
+  DB?: D1Database;
 }
 
 const CRAWLER_UA =
@@ -41,8 +38,8 @@ interface ArticleRow {
   meta_title: string | null;
   meta_description: string | null;
   og_image_url: string | null;
-  authors: { name: string } | null;
-  categories: { name: string } | null;
+  author_name: string | null;
+  category_name: string | null;
 }
 
 export const onRequest: PagesFunction<Env> = async (context) => {
@@ -53,31 +50,32 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     return next();
   }
 
-  const slug = (params.slug as string | undefined)?.trim();
-  const supaUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL;
-  const supaKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY;
-
-  if (!slug || !supaUrl || !supaKey) {
+  const rawSlug = (params.slug as string | undefined) ?? "";
+  let slug = rawSlug;
+  try {
+    slug = decodeURIComponent(rawSlug);
+  } catch {
+    // Slug mal codificado: se usa tal cual.
+  }
+  if (!slug || !env.DB) {
     return next();
   }
 
   try {
-    const select =
-      "slug,title,subtitle,excerpt,content,featured_image_url,featured_image_alt,published_at,updated_at,meta_title,meta_description,og_image_url,authors!left(name),categories!left(name)";
-    const apiUrl = `${supaUrl}/rest/v1/articles?slug=eq.${encodeURIComponent(slug)}&status=eq.published&select=${encodeURIComponent(select)}&limit=1`;
+    const article = await env.DB
+      .prepare(
+        `SELECT a.slug, a.title, a.subtitle, a.excerpt, a.content, a.featured_image_url, a.featured_image_alt,
+                a.published_at, a.updated_at, a.meta_title, a.meta_description, a.og_image_url,
+                au.name AS author_name, c.name AS category_name
+         FROM articles a
+         LEFT JOIN authors au ON au.id = a.author_id
+         LEFT JOIN categories c ON c.id = a.category_id
+         WHERE a.slug = ? AND a.status = 'published'
+         LIMIT 1`,
+      )
+      .bind(slug)
+      .first<ArticleRow>();
 
-    const res = await fetch(apiUrl, {
-      headers: {
-        apikey: supaKey,
-        Authorization: `Bearer ${supaKey}`,
-        Accept: "application/json",
-      },
-    });
-
-    if (!res.ok) return next();
-
-    const rows = (await res.json()) as ArticleRow[];
-    const article = rows?.[0];
     if (!article) return next();
 
     return new Response(buildHtml(article), {
@@ -95,8 +93,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 function buildHtml(a: ArticleRow): string {
   const url = `${SITE}/noticias/${a.slug}`;
   const baseTitle = a.meta_title || a.title;
-  const category = a.categories?.name || "";
-  const author = a.authors?.name || "Redacción";
+  const category = a.category_name || "";
+  const author = a.author_name || "Redacción";
 
   const titleParts = [baseTitle];
   if (category && !baseTitle.toLowerCase().includes(category.toLowerCase())) {

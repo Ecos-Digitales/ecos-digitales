@@ -6,7 +6,7 @@ import { Plus, ChevronLeft, ChevronRight, Search, Pencil, ChevronUp, ChevronDown
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { ADMIN_BASE_PATH } from "@/config/admin";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest, ApiError } from "@/lib/api";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 
 interface DashboardArticle {
@@ -20,8 +20,8 @@ interface DashboardArticle {
   created_at: string | null;
   is_pinned: boolean;
   pinned_order: number;
-  categories: { name: string } | null;
-  authors: { name: string } | null;
+  category_name: string | null;
+  author_name: string | null;
 }
 
 type SortColumn = "title" | "category" | "published_at" | "author" | "source" | "status";
@@ -52,14 +52,9 @@ const Articles = () => {
 
   // Fetch authors for the bulk-change-author selector
   useEffect(() => {
-    supabase
-      .from("authors")
-      .select("id, name")
-      .eq("is_active", true)
-      .order("name")
-      .then(({ data }) => {
-        if (data) setAuthorsList(data);
-      });
+    adminRequest<{ id: string; name: string }[]>("GET", "/authors")
+      .then((data) => setAuthorsList(data))
+      .catch(() => {});
   }, []);
 
   const handleSort = (col: SortColumn) => {
@@ -75,42 +70,23 @@ const Articles = () => {
   const fetchArticles = useCallback(async () => {
     setLoading(true);
 
-    let query = supabase
-      .from("articles")
-      .select("id, title, slug, status, source, published_at, updated_at, created_at, is_pinned, pinned_order, categories(name), authors(name)", { count: "exact" });
+    const statusParam = filter === "published" || filter === "draft" ? filter : "all";
+    const sourceParam = filter === "automatic" ? "AI" : filter === "manual" ? "Human" : undefined;
 
-    if (filter === "published" || filter === "draft") {
-      query = query.eq("status", filter);
-    } else if (filter === "automatic") {
-      query = query.eq("source", "AI");
-    } else if (filter === "manual") {
-      query = query.eq("source", "Human");
-    }
-
-    if (searchQuery.trim()) {
-      query = query.ilike("title", `%${searchQuery.trim()}%`);
-    }
-
-    // "category"/"author" use joined tables; Supabase supports ordering by foreign column
-    const orderField =
-      sortCol === "category" ? "categories(name)"
-        : sortCol === "author" ? "authors(name)"
-        : sortCol;
-    const ascending = sortDir === "asc";
-
-    query = query.order(orderField, {
-      ascending,
-      nullsFirst: false,
-    });
-
-    const from = page * PAGE_SIZE;
-    const to = from + PAGE_SIZE - 1;
-
-    const { data, count, error } = await query.range(from, to);
-
-    if (!error) {
-      setArticles((data as DashboardArticle[]) || []);
-      setTotalCount(count || 0);
+    try {
+      const res = await adminRequest<{ items: DashboardArticle[]; total: number }>("GET", "/articles", undefined, {
+        status: statusParam,
+        source: sourceParam,
+        q: searchQuery.trim() || undefined,
+        sort: sortCol,
+        dir: sortDir,
+        page,
+        pageSize: PAGE_SIZE,
+      });
+      setArticles(res.items || []);
+      setTotalCount(res.total || 0);
+    } catch {
+      // Sin toast: como antes, si falla la carga el listado queda sin cambios.
     }
     setLoading(false);
   }, [page, searchQuery, filter, sortCol, sortDir]);
@@ -190,33 +166,17 @@ const Articles = () => {
       toast.error("Error en acción masiva: " + msg);
     };
 
-    if (bulkAction === "change_author") {
-      const { error } = await supabase
-        .from("articles")
-        .update({ author_id: bulkAuthorId })
-        .in("id", ids);
-      if (error) return fail(error.message);
-    } else if (bulkAction === "publish") {
-      // Para rows sin published_at: setear ahora + status. Para rows con fecha: solo flip de status.
-      const r1 = await supabase
-        .from("articles")
-        .update({ status: "published", published_at: new Date().toISOString() })
-        .in("id", ids)
-        .is("published_at", null);
-      if (r1.error) return fail(r1.error.message);
-
-      const r2 = await supabase
-        .from("articles")
-        .update({ status: "published" })
-        .in("id", ids)
-        .not("published_at", "is", null);
-      if (r2.error) return fail(r2.error.message);
-    } else if (bulkAction === "unpublish") {
-      const { error } = await supabase
-        .from("articles")
-        .update({ status: "draft" })
-        .in("id", ids);
-      if (error) return fail(error.message);
+    // La lógica de published_at (conservar la fecha existente) vive en el servidor.
+    try {
+      if (bulkAction === "change_author") {
+        await adminRequest("POST", "/articles/bulk", { ids, action: "set_author", author_id: bulkAuthorId });
+      } else if (bulkAction === "publish") {
+        await adminRequest("POST", "/articles/bulk", { ids, action: "publish" });
+      } else if (bulkAction === "unpublish") {
+        await adminRequest("POST", "/articles/bulk", { ids, action: "unpublish" });
+      }
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : "Error desconocido");
     }
 
     setBulkRunning(false);
@@ -246,13 +206,12 @@ const Articles = () => {
     // If pinning, assign next order; if unpinning, reset to 0
     const newOrder = newPinned ? pinnedCount + 1 : 0;
 
-    const { error } = await supabase
-      .from("articles")
-      .update({ is_pinned: newPinned, pinned_order: newOrder })
-      .eq("id", article.id);
-
-    if (error) {
-      toast.error("Error al actualizar pin");
+    try {
+      await adminRequest("PATCH", `/articles/${article.id}`, { is_pinned: newPinned, pinned_order: newOrder });
+    } catch (err) {
+      // El servidor responde 409 si ya hay 3 notas fijadas: mostramos su mensaje.
+      if (err instanceof ApiError && err.status === 409) toast.error(err.message);
+      else toast.error("Error al actualizar pin");
       return;
     }
 
@@ -443,15 +402,15 @@ const Articles = () => {
                         </a>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        {article.categories?.name || "—"}
+                        {article.category_name || "—"}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
                         {article.published_at
                           ? format(new Date(article.published_at), "d MMM yyyy", { locale: es })
                           : "—"}
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground whitespace-nowrap truncate" title={article.authors?.name || ""}>
-                        {article.authors?.name || "—"}
+                      <td className="px-4 py-3 text-muted-foreground whitespace-nowrap truncate" title={article.author_name || ""}>
+                        {article.author_name || "—"}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={article.status} />
@@ -522,18 +481,18 @@ const Articles = () => {
                     </a>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 mb-3">
-                    <span className="text-xs text-muted-foreground">{article.categories?.name || "—"}</span>
+                    <span className="text-xs text-muted-foreground">{article.category_name || "—"}</span>
                     <span className="text-muted-foreground/40">·</span>
                     <span className="text-xs text-muted-foreground">
                       {article.published_at
                         ? format(new Date(article.published_at), "d MMM yyyy", { locale: es })
                         : "—"}
                     </span>
-                    {article.authors?.name && (
+                    {article.author_name && (
                       <>
                         <span className="text-muted-foreground/40">·</span>
                         <span className="text-xs text-muted-foreground">
-                          {article.authors.name}
+                          {article.author_name}
                         </span>
                       </>
                     )}

@@ -12,7 +12,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { adminRequest } from "@/lib/api";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import { ADMIN_BASE_PATH } from "@/config/admin";
 
@@ -28,6 +28,7 @@ interface EditionRow {
   title: string | null;
   hero_description: string;
   is_published: boolean;
+  article_count: number;
 }
 
 interface ArticleInEdition {
@@ -56,40 +57,24 @@ const formatMonthYear = (year: number, month: number) => {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 };
 
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : "Error desconocido");
+
 // ──────────────────────────────────────────────────────────────────────
 // Main page
 // ──────────────────────────────────────────────────────────────────────
 const Editions = () => {
   const [editions, setEditions] = useState<EditionRow[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [yearFilter, setYearFilter] = useState<number | "all">("all");
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [editionsRes, countsRes] = await Promise.all([
-      supabase
-        .from("editions")
-        .select(
-          "id, slug, year, month, edition_number, title, hero_description, is_published"
-        )
-        .order("year", { ascending: false })
-        .order("month", { ascending: false }),
-      supabase.from("edition_articles").select("edition_id"),
-    ]);
-
-    if (editionsRes.error) {
-      toast.error("Error al cargar ediciones: " + editionsRes.error.message);
-      setLoading(false);
-      return;
+    try {
+      const data = await adminRequest<EditionRow[]>("GET", "/editions");
+      setEditions(data ?? []);
+    } catch (err) {
+      toast.error("Error al cargar ediciones: " + errorMessage(err));
     }
-
-    const cnt: Record<string, number> = {};
-    for (const r of (countsRes.data ?? []) as { edition_id: string }[]) {
-      cnt[r.edition_id] = (cnt[r.edition_id] ?? 0) + 1;
-    }
-    setEditions((editionsRes.data as EditionRow[]) ?? []);
-    setCounts(cnt);
     setLoading(false);
   }, []);
 
@@ -165,7 +150,7 @@ const Editions = () => {
               <EditionRow
                 key={e.id}
                 edition={e}
-                articleCount={counts[e.id] ?? 0}
+                articleCount={e.article_count ?? 0}
                 onArticlesChanged={refresh}
               />
             ))}
@@ -198,56 +183,31 @@ const EditionRow = ({
 
   const loadArticles = useCallback(async () => {
     setLoadingArticles(true);
-    const { data, error } = await supabase
-      .from("edition_articles")
-      .select(`
-        position,
-        article_id,
-        articles!inner (
-          slug,
-          title,
-          published_at,
-          categories!left ( name )
-        )
-      `)
-      .eq("edition_id", edition.id)
-      .order("position", { ascending: true });
-    setLoadingArticles(false);
-
-    if (error) {
-      toast.error("Error al cargar artículos: " + error.message);
-      return;
+    try {
+      const rows = await adminRequest<
+        Array<{
+          article_id: string;
+          position: number;
+          slug: string;
+          title: string;
+          published_at: string;
+          category_name: string | null;
+        }>
+      >("GET", `/editions/${edition.id}/articles`);
+      setArticles(
+        rows.map((r) => ({
+          position: r.position,
+          article_id: r.article_id,
+          title: r.title,
+          slug: r.slug,
+          category_name: r.category_name ?? "—",
+          published_at: r.published_at,
+        }))
+      );
+    } catch (err) {
+      toast.error("Error al cargar artículos: " + errorMessage(err));
     }
-
-    const mapped: ArticleInEdition[] = ((data ?? []) as unknown as Array<{
-      position: number;
-      article_id: string;
-      articles:
-        | {
-            slug: string;
-            title: string;
-            published_at: string;
-            categories: { name: string } | { name: string }[] | null;
-          }
-        | Array<{
-            slug: string;
-            title: string;
-            published_at: string;
-            categories: { name: string } | { name: string }[] | null;
-          }>;
-    }>).map((row) => {
-      const a = Array.isArray(row.articles) ? row.articles[0] : row.articles;
-      const cat = Array.isArray(a.categories) ? a.categories[0] : a.categories;
-      return {
-        position: row.position,
-        article_id: row.article_id,
-        title: a.title,
-        slug: a.slug,
-        category_name: cat?.name ?? "—",
-        published_at: a.published_at,
-      };
-    });
-    setArticles(mapped);
+    setLoadingArticles(false);
   }, [edition.id]);
 
   useEffect(() => {
@@ -255,13 +215,10 @@ const EditionRow = ({
   }, [open, loadArticles]);
 
   const handleRemove = async (articleId: string) => {
-    const { error } = await supabase
-      .from("edition_articles")
-      .delete()
-      .eq("edition_id", edition.id)
-      .eq("article_id", articleId);
-    if (error) {
-      toast.error("Error al quitar: " + error.message);
+    try {
+      await adminRequest("DELETE", `/editions/${edition.id}/articles/${articleId}`);
+    } catch (err) {
+      toast.error("Error al quitar: " + errorMessage(err));
       return;
     }
     toast.success("Artículo quitado de la edición");
@@ -479,38 +436,26 @@ const ArticleSearchModal = ({
     let cancelled = false;
     const run = async () => {
       setSearching(true);
-      const { data, error } = await supabase
-        .from("articles")
-        .select(`
-          id, title, slug, published_at,
-          categories!left ( name )
-        `)
-        .eq("status", "published")
-        .ilike("title", `%${debouncedQuery}%`)
-        .order("published_at", { ascending: false })
-        .limit(20);
+      let items: ArticleSearchResult[] = [];
+      let error: string | null = null;
+      try {
+        const res = await adminRequest<{ items: Array<Omit<ArticleSearchResult, "category_name"> & { category_name: string | null }> }>(
+          "GET",
+          "/articles",
+          undefined,
+          { status: "published", q: debouncedQuery, sort: "published_at", dir: "desc", pageSize: 20 }
+        );
+        items = (res.items ?? []).map((r) => ({ ...r, category_name: r.category_name ?? "—" }));
+      } catch (err) {
+        error = errorMessage(err);
+      }
       if (cancelled) return;
       setSearching(false);
       if (error) {
-        toast.error("Error al buscar: " + error.message);
+        toast.error("Error al buscar: " + error);
         return;
       }
-      const mapped: ArticleSearchResult[] = ((data ?? []) as unknown as Array<{
-        id: string;
-        title: string;
-        slug: string;
-        published_at: string;
-        categories: { name: string } | { name: string }[] | null;
-      }>).map((r) => ({
-        id: r.id,
-        title: r.title,
-        slug: r.slug,
-        published_at: r.published_at,
-        category_name: Array.isArray(r.categories)
-          ? r.categories[0]?.name ?? "—"
-          : r.categories?.name ?? "—",
-      }));
-      setResults(mapped);
+      setResults(items);
     };
     run();
     return () => {
@@ -520,30 +465,19 @@ const ArticleSearchModal = ({
 
   const handleAdd = async (a: ArticleSearchResult) => {
     setAdding(a.id);
-    // Compute next position (max+1) for this edition
-    const { data: maxRow, error: maxErr } = await supabase
-      .from("edition_articles")
-      .select("position")
-      .eq("edition_id", editionId)
-      .order("position", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (maxErr) {
-      toast.error("Error al calcular posición: " + maxErr.message);
+    let position: number;
+    try {
+      // El servidor calcula la posición (máximo + 1) y valida el límite de 50 notas.
+      const res = await adminRequest<{ position: number }>("POST", `/editions/${editionId}/articles`, { article_id: a.id });
+      position = res.position;
+    } catch (err) {
       setAdding(null);
+      toast.error("Error al agregar: " + errorMessage(err));
       return;
     }
-    const nextPos = (maxRow?.position ?? 0) + 1;
-    const { error: insErr } = await supabase
-      .from("edition_articles")
-      .insert({ edition_id: editionId, article_id: a.id, position: nextPos });
     setAdding(null);
-    if (insErr) {
-      toast.error("Error al agregar: " + insErr.message);
-      return;
-    }
-    toast.success(`Agregada (posición ${nextPos})`);
-    onAdded(a, nextPos);
+    toast.success(`Agregada (posición ${position})`);
+    onAdded(a, position);
   };
 
   return (

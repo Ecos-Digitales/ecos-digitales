@@ -10,7 +10,7 @@ Contexto operativo del proyecto **Ecos Digitales** para asistentes Claude Code (
 
 Medio de comunicación independiente especializado en noticias de tecnología, telecomunicaciones y negocios digitales en LATAM (foco Perú/México). Sitio público en `https://ecosdigitales.com`.
 
-- **Stack**: React 18 + Vite + TypeScript + Tailwind + Supabase (Postgres + Auth) + Cloudflare Pages.
+- **Stack**: React 18 + Vite + TypeScript + Tailwind + Cloudflare Pages Functions + D1 (base de datos) + R2 (imágenes) + Cloudflare Access (login admin).
 - **Hosting**: Cloudflare Pages, deploy automático en cada `git push origin main`.
 - **CMS**: backend interno hecho a medida (no WordPress, no Strapi). Editor TipTap. Path admin obfuscado: `/r7yk5igg9myaoy090drr/*`.
 
@@ -93,7 +93,17 @@ Ecos Digitales/
 
 ## 3. Base de datos (tablas clave)
 
-**Schema en Supabase → `public`**.
+**Desde el 2026-12-26 la base de producción es Cloudflare D1**: `ecos-digitales-preparacion` (binding `DB`). Las imágenes viven en el bucket R2 `news-images` (binding `NEWS_IMAGES`).
+
+- El frontend no habla con la base: usa `functions/api/v1` (público, solo GET) y `functions/api/admin` (requiere sesión de Access), mediante `src/lib/api.ts`.
+- **⚠️ Preview y producción comparten la misma D1 y el mismo R2.** Editar en un preview cambia el sitio real.
+- **⚠️ `subscribers` y `email_events` siguen en Supabase**, igual que las functions de newsletter. Supabase está restringido por cuota, así que el newsletter no funciona hasta migrarlas a D1.
+- Fechas de `articles`: hora UTC sin zona (`naiveUtc()` en `functions/_lib/api.ts`), como venían de Postgres.
+- Hay 179 slugs antiguos con mayúsculas, tildes, puntos o espacios: no validar slugs de lectura con kebab-case estricto.
+- D1 limita `LIKE` a patrones de 50 bytes y las consultas a 100 parámetros: usar `containsSql()` para buscar texto.
+- Los listados públicos no incluyen `content`. La API pública se cachea unos 90 s en el edge.
+
+Las vistas, RPCs y migraciones de `supabase/` descritas abajo son históricas.
 
 | Tabla | Función | Notas |
 |---|---|---|
@@ -126,6 +136,11 @@ Ecos Digitales/
 
 ## 4. Auth, RLS y seguridad
 
+- **Auth actual**: Cloudflare Access (código por correo) protege `/r7yk5igg9myaoy090drr`. `functions/_lib/access.ts` verifica el JWT y la lista `ADMIN_EMAILS` en cada petición a `/api/admin`.
+- Env vars del edge: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAILS`, `PUBLIC_IMAGE_BASE_URL`.
+
+Lo siguiente sobre Supabase Auth y RLS es histórico:
+
 - **Auth**: Supabase Auth (GoTrue) con bcrypt-10 en `auth.users.encrypted_password`. JWT en localStorage via supabase-js client.
 - **RLS**: activa en todas las tablas custom. Pública lee solo `is_published=true` o `is_active=true`. Escritura requiere `authenticated`.
 - **⚠️ has_role()**: el setup inicial de Lovable NO incluye `public.has_role(uuid, app_role)` en producción aunque el primer migration la define. **Las migrations nuevas no deben depender de `has_role`** — usar `TO authenticated` en su lugar (en este proyecto solo los admins tienen cuentas, no hay sign-up público, así que es funcionalmente equivalente).
@@ -146,7 +161,9 @@ npm run dev   # → http://localhost:8080/
 
 **⚠️ `npm run dev` no sirve Pages Functions** (solo el SPA). Para probar las funciones de newsletter localmente, usar `npx wrangler pages dev -- npm run dev` con un `.dev.vars` que contenga las env vars del edge (SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, etc.). Alternativa: deploy directo a producción (`git push origin main`).
 
-### Aplicar una migración nueva
+### Aplicar una migración nueva (Supabase, histórico)
+
+Para D1: `npx wrangler d1 execute ecos-digitales-preparacion --remote --file <archivo.sql>` (requiere Node ≥ 22). Exportar un respaldo antes con `wrangler d1 export`.
 
 Las migraciones del repo **no se aplican automáticamente**. Hay que correrlas a mano:
 
@@ -199,7 +216,7 @@ Los assets en `/public/` no llevan content-hash. Si cambia un asset crítico (ej
 - Misma tabla singleton (`site_settings`) que el video destacado.
 
 ### Sitemap
-- `functions/sitemap.xml.ts` genera dinámicamente desde Supabase.
+- `functions/sitemap.xml.ts` genera dinámicamente desde D1.
 - Incluye home, /noticias, /ediciones, /toolbox, /buscar + cada artículo + cada edición publicada + cada tool.
 - Cache: 5min browser, 1h CDN. Los nuevos artículos aparecen en el sitemap dentro de la hora siguiente a la publicación.
 - **NO regenerar manualmente** — el viejo `public/sitemap.xml` quedó deprecado.
