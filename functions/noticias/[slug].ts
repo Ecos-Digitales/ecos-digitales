@@ -10,7 +10,7 @@ const CRAWLER_UA =
   /(facebookexternalhit|Facebot|Twitterbot|LinkedInBot|Slackbot|TelegramBot|WhatsApp|Discordbot|Pinterest|redditbot|Embedly|SkypeUriPreview|vkShare|W3C_Validator|Applebot|googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|GPTBot|ChatGPT-User|ClaudeBot|Claude-Web|PerplexityBot|YouBot|Bytespider|Amazonbot|MetaBot|Iframely)/i;
 
 const SITE = "https://ecosdigitales.com";
-const FALLBACK_IMAGE = "https://pub-a5d6cd3eaa334d2cac388aee0fa7c1f5.r2.dev/logo-og.jpg";
+const FALLBACK_IMAGE = "https://img.ecosdigitales.com/logo-og.jpg";
 
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
   IA: ["inteligencia artificial", "machine learning", "deep learning", "AI", "GPT", "LLM"],
