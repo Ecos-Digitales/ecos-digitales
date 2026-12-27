@@ -8,6 +8,7 @@ import { Footer } from "@/components/Footer";
 import { SEO } from "@/components/SEO";
 import { LoadingGrid } from "@/components/LoadingGrid";
 import { useEditionsList, type EditionListing } from "@/hooks/useEditions";
+import { groupEditionsByYear } from "@/lib/groupEditionsByYear";
 
 const formatMonthYear = (year: number, month: number) => {
   // month is 1-12; date-fns expects JS Date (0-11)
@@ -25,29 +26,8 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const EditionsIndex = () => {
   const { data: editions, isLoading } = useEditionsList();
 
-  const currentYear = new Date().getFullYear();
-
-  // Agrupar ediciones por año, ordenadas DESC.
-  // useEditionsList ya filtra mes actual y futuros, así que acá solo separamos
-  // el año en curso (cards) del archivo histórico (barras colapsables).
-  const { currentYearEditions, archiveByYear } = useMemo(() => {
-    const all = editions ?? [];
-    const current = all.filter((e) => e.year === currentYear);
-    const past = all.filter((e) => e.year < currentYear);
-
-    // Map preserva orden de inserción; las ediciones vienen ordenadas DESC,
-    // así que el primer year visto es el más reciente.
-    const grouped = new Map<number, EditionListing[]>();
-    for (const e of past) {
-      const arr = grouped.get(e.year) || [];
-      arr.push(e);
-      grouped.set(e.year, arr);
-    }
-    return {
-      currentYearEditions: current,
-      archiveByYear: Array.from(grouped.entries()),
-    };
-  }, [editions, currentYear]);
+  // Año más reciente con ediciones: cards. Los demás: archivo colapsable.
+  const { latest, archive } = useMemo(() => groupEditionsByYear(editions ?? []), [editions]);
 
   const collectionJsonLd = {
     "@context": "https://schema.org",
@@ -88,33 +68,38 @@ const EditionsIndex = () => {
             </p>
           </section>
 
-          {/* Año en curso: cards */}
+          {/* Año más reciente: cards */}
           <section className="container pb-12">
             {isLoading ? (
               <LoadingGrid />
-            ) : currentYearEditions.length === 0 && archiveByYear.length === 0 ? (
+            ) : !latest ? (
               <div className="py-16 text-center">
                 <p className="text-muted-foreground">
                   Todavía no hay ediciones publicadas.
                 </p>
               </div>
-            ) : currentYearEditions.length > 0 ? (
-              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                {currentYearEditions.map((edition) => (
-                  <EditionCard key={edition.id} edition={edition} />
-                ))}
-              </div>
-            ) : null}
+            ) : (
+              <>
+                <h2 className="mb-6 text-2xl sm:text-3xl font-bold text-foreground tabular-nums">
+                  {latest.year}
+                </h2>
+                <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                  {latest.editions.map((edition) => (
+                    <EditionCard key={edition.id} edition={edition} />
+                  ))}
+                </div>
+              </>
+            )}
           </section>
 
           {/* Archivo histórico: barras colapsables por año */}
-          {archiveByYear.length > 0 && (
+          {archive.length > 0 && (
             <section className="container pb-20">
               <h2 className="text-xs font-medium tracking-[0.2em] uppercase text-muted-foreground mb-4">
                 Archivo
               </h2>
               <div className="flex flex-col gap-3">
-                {archiveByYear.map(([year, items]) => (
+                {archive.map(({ year, editions: items }) => (
                   <YearArchive key={year} year={year} editions={items} />
                 ))}
               </div>
@@ -210,7 +195,7 @@ const MonthMiniCard = ({ edition }: { edition: EditionListing }) => {
 };
 
 // ──────────────────────────────────────────────────────────────────────
-// EditionCard — para el año en curso (jerarquía completa: img + título + descripción)
+// EditionCard — para el año más reciente (jerarquía completa: img + título + descripción)
 // ──────────────────────────────────────────────────────────────────────
 
 const EditionCard = ({ edition }: { edition: EditionListing }) => {
@@ -225,8 +210,7 @@ const EditionCard = ({ edition }: { edition: EditionListing }) => {
     monthYear;
 
   // Title: custom editorial title si existe, fallback "Edición de Abril".
-  // En el año en curso no repetimos el año porque está implícito (los cards
-  // son del año actual; el archivo histórico encapsula los años pasados).
+  // No repetimos el año porque ya encabeza la sección.
   const titleText = edition.title || `Edición de ${monthOnly}`;
 
   return (
