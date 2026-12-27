@@ -97,7 +97,7 @@ Ecos Digitales/
 
 - El frontend no habla con la base: usa `functions/api/v1` (público, solo GET) y `functions/api/admin` (requiere sesión de Access), mediante `src/lib/api.ts`.
 - **⚠️ Preview y producción comparten la misma D1 y el mismo R2.** Editar en un preview cambia el sitio real.
-- **⚠️ `subscribers` y `email_events` siguen en Supabase**, igual que las functions de newsletter. Supabase está restringido por cuota, así que el newsletter no funciona hasta migrarlas a D1.
+- `subscribers` y `email_events` también están en D1 (esquema en `migration/d1-newsletter/schema.sql`). El repo es público: nunca commitear correos ni exportaciones.
 - Fechas de `articles`: hora UTC sin zona (`naiveUtc()` en `functions/_lib/api.ts`), como venían de Postgres.
 - Hay 179 slugs antiguos con mayúsculas, tildes, puntos o espacios: no validar slugs de lectura con kebab-case estricto.
 - D1 limita `LIKE` a patrones de 50 bytes y las consultas a 100 parámetros: usar `containsSql()` para buscar texto.
@@ -223,13 +223,12 @@ Los assets en `/public/` no llevan content-hash. Si cambia un asset crítico (ej
 
 ### Newsletter (doble opt-in con Resend)
 - **Flujo**: subscribe (pending) → email de confirmación → click → confirmed → email de bienvenida. Unsubscribe con un solo clic.
-- **Backend**: Cloudflare Pages Functions en `functions/api/newsletter/`. Usan Supabase REST API con `service_role` key (NO el cliente JS). Resend REST API via `fetch()` (sin npm package).
-- **Helpers compartidos**: `functions/_lib/newsletter.ts` — queries a Supabase, envío de email, plantillas HTML, validación.
+- **Backend**: Cloudflare Pages Functions en `functions/api/newsletter/`. Usan D1 (binding `DB`). Resend REST API via `fetch()` (sin npm package).
+- **Helpers compartidos**: `functions/_lib/newsletter.ts` — envío de email, plantillas HTML, validación.
 - **Plantillas de email**: HTML con tablas (compatibilidad Gmail/Outlook/Apple Mail), branding editorial: Fraunces serif + Inter sans, wordmark como texto, barra carmesí `#B21C40`, responsive <600px, dark mode support.
 - **Protección anti-bot**: campo honeypot (`website`) en el form + rate limiting por IP (3/min).
 - **Webhook de Resend**: verificación Svix HMAC-SHA256. Actualiza status del suscriptor en bounces/complaints. Registra eventos en `email_events`.
 - **Env vars** (en Cloudflare Pages → Settings → Environment variables):
-  - `SUPABASE_SERVICE_ROLE_KEY` — clave service_role de Supabase (NO la anon key)
   - `RESEND_API_KEY` — API key de Resend
   - `RESEND_WEBHOOK_SECRET` — Svix signing secret (formato `whsec_...`)
   - `SITE_URL` — defaults a `https://ecosdigitales.com`
@@ -270,7 +269,7 @@ Los assets en `/public/` no llevan content-hash. Si cambia un asset crítico (ej
 - **No regenerar el sitemap a mano** — la function lo hace sola.
 - **No agregar OG/Twitter meta tags solo en React-Helmet** si querés que los lean los crawlers. React-Helmet es client-side; los crawlers necesitan SSR via Pages Functions (ver `functions/noticias/[slug].ts` como referencia).
 - **No commitear `.env`** — está en `.gitignore` aunque históricamente se filtró una vez (revisar antes de cada commit).
-- **No usar el cliente Supabase JS en Pages Functions** — las functions de newsletter usan `service_role` key via REST API directo (`fetch`). El cliente JS de `src/integrations/` es solo para el frontend (anon key).
+- **No volver a usar Supabase** — frontend y functions usan D1/R2. `src/integrations/supabase` quedó sin uso.
 - **No instalar paquetes npm para Resend** — se usa la REST API via `fetch()` desde el edge runtime. Zero dependencies.
 - **No skipear hooks (`--no-verify`) ni firmas de commits** sin pedirlo explícitamente.
 
