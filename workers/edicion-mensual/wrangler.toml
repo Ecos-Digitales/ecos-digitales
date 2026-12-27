@@ -1,0 +1,20 @@
+# Tarea programada: arma la Edición del Mes. No tiene URL pública.
+# Desplegar: npx wrangler deploy --config workers/edicion-mensual/wrangler.toml
+name = "ecos-edicion-mensual"
+main = "src/index.ts"
+compatibility_date = "2026-04-16"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+# UTC. 04:00 del día 1 = 23:00 del último día del mes en Perú (UTC-5, sin horario de verano).
+# La segunda corrida, una hora después, cubre un fallo de la primera; repetirla no duplica nada.
+crons = ["0 4 1 * *", "0 5 1 * *"]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ecos-digitales-preparacion"
+database_id = "5b2ba4a3-8b48-4d39-8b7e-9c2d4276d6ab"
